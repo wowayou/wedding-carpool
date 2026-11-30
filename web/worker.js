@@ -47,7 +47,8 @@ const BOT_NAMES = new Set(BOT_RULES.map(([name]) => name));
 // 页面访问只统计这些路径（/guide/*、/for/* 只算存在的页面，见 route）
 const PAGE_PATH_RE = /^\/(?:|demo|try|guide(?:\/[a-z0-9-]+)?|for\/[a-z0-9-]+|privacy|about)$/;
 const CREATE_PER_IP_PER_DAY = 10;
-// 数据保留期：出行日期后 60 天、最后一次编辑后 180 天，取较晚的那个；到期由行程实例的定时任务删除
+// 数据保留期：出行日期后 60 天、最后一次编辑后 180 天，取较晚的那个；到期由行程实例的定时任务删除。
+// 出行日期取去程日期和（开了返程时的）返程日期里较晚的那天：只规划返程、或返程在去程之后很久时，不能按去程日期早早删掉
 const RETAIN_AFTER_TRAVEL_MS = 60 * 86400e3;
 const RETAIN_IDLE_MS = 180 * 86400e3;
 const SHARE_ATTEMPTS_PER_HOUR = 200; // 方案页访问口令每个方案页每小时的总上限（各来源合计）
@@ -153,7 +154,8 @@ const FORWARDABLE = [
   ['GET', /^\/history$/], ['GET', /^\/history\/\d+$/], ['POST', /^\/restore$/], ['POST', /^\/rename$/],
 ];
 // 行程实例里只接受内部请求的路径
-const ROOM_INTERNAL_ONLY = new Set(['/init', '/exists', '/auth', '/whoami', '/published', '/share', '/rotate', '/edit-code', '/amap-take', '/amap-refund', '/set-own-mode', '/delete']);
+const ROOM_INTERNAL_ONLY = new Set(['/init', '/exists', '/auth', '/published', '/share', '/rotate', '/edit-code', '/amap-take', '/amap-refund', '/set-own-mode', '/scrub', '/delete']);
+const SCRUB_BATCH_LIMIT = 40; // 一次最多清理的实例数：免费套餐每次请求的子请求上限是 50，每个实例占一次
 const TRIP_MODES = new Set(['owner', 'own']);
 
 // ---------- 流量统计：写入 Usage 实例，不拖慢响应 ----------
@@ -296,6 +298,20 @@ async function adminApi(request, env, url, ctx) {
   }
   const one = sub.match(/^\/invites\/([a-z2-9]{8})$/);
   if (one && post) return usage.fetch(internal('/invite-update', { code: one[1], ...(await readJson(request, 1024)) }));
+  if (sub === '/scrub-keys' && post) { // 一次性清理 3.15 以前存下的自带 Key（脚本 web/scrub-old-keys.mjs 调用）
+    const { ids } = await readJson(request, 8 * 1024);
+    if (!Array.isArray(ids) || ids.length < 1 || ids.length > SCRUB_BATCH_LIMIT) return json({ error: `ids 要是数组，一次 1 到 ${SCRUB_BATCH_LIMIT} 个` }, 400);
+    if (!ids.every((id) => typeof id === 'string' && /^[0-9a-f]{64}$/.test(id))) return json({ error: 'ids 里每个都要是 64 位十六进制的实例 id' }, 400);
+    let exists = 0, scrubbed = 0;
+    for (const id of ids) {
+      const res = await env.ROOM.get(env.ROOM.idFromString(id)).fetch(internal('/scrub', {}));
+      const r = await res.json();
+      if (r.exists) exists += 1;
+      if (r.scrubbed) scrubbed += 1;
+    }
+    await usage.fetch(internal('/admin-log', { op: '清理旧的自带 Key', target: `清掉 ${scrubbed} 个 / 查了 ${ids.length} 个` }));
+    return json({ checked: ids.length, exists, scrubbed });
+  }
   const block = sub.match(/^\/trip-block\/([a-z2-9]{10})$/);
   if (block && post) return usage.fetch(internal('/trip-block', { id: block[1], ...(await readJson(request, 1024)) }));
   return json({ error: 'not found' }, 404);
@@ -342,7 +358,7 @@ async function tripApi(request, env, url, id, sub, ctx) {
   if (request.headers.get('upgrade') === 'websocket' && request.headers.get('origin') !== url.origin) {
     return json({ error: '只接受本站发起的连接' }, 403); // 防止其他网站借用户的 Cookie 建立同步连接
   }
-  if (sub === '/amap-batch' || sub.startsWith('/amap/')) return tripAmap(request, env, url, room, auth, sub);
+  if (sub === '/amap-batch' && request.method === 'POST') return tripAmap(request, env, url, room, auth);
   if (sub === '/page' && request.method === 'POST') return publishPage(request, env, url, room, auth, ctx);
   if (sub === '/share' && request.method === 'POST') return shareSettings(request, env, room, auth);
   if (sub === '/rotate-key' && request.method === 'POST') return rotateKey(request, env, url, room, auth, id);
@@ -466,7 +482,7 @@ function codePage(id, message, status) {
 // 方案页的 HTML 是编辑者的浏览器生成后上传的，不能当作本站的可信代码：放进沙箱（独立的匿名来源），
 // 读不到本站的 localStorage（里面有编辑链接）和 Cookie；只放行内嵌的脚本和样式，不能发请求、不能提交表单。
 // 地图（v3.16 起）画在 iframe 里：frame-src 只放本站，嵌的是 /map/share（只用不带底图的画法，不加载高德；方案页自己不放行任何外部脚本）。
-// 旧方案页（3.15 以前发布的）HTML 里还是 Leaflet：脚本、样式、瓦片都被这套策略拦下，页面里「Leaflet 没加载就把地图那块藏起来」的老逻辑生效，
+// 旧方案页（3.16 以前发布的）HTML 里还是 Leaflet：脚本、样式、瓦片都被这套策略拦下，页面里「Leaflet 没加载就把地图那块藏起来」的老逻辑生效，
 // 所以旧方案页不显示地图，其余照常；重新发布一次就有新地图。
 const SHARE_CSP = [
   'sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox allow-modals allow-top-navigation-by-user-activation',
@@ -598,17 +614,11 @@ function ownerLimitError(reason, cls) {
   return { status: '0', info, error: errors[reason] || '站点今天共用的高德额度已用完。明天再试，或者改用自己的高德 Key' };
 }
 
-async function tripAmap(request, env, url, room, auth, sub) {
-  let items;
-  const single = sub.startsWith('/amap/');
-  if (single) {
-    items = [{ path: sub.slice('/amap'.length), query: url.search.slice(1) }];
-  } else {
-    const { requests } = await readJson(request, 200 * 1024);
-    if (!Array.isArray(requests)) return json({ error: '请求格式不对：requests 要是数组' }, 400);
-    if (requests.length > BATCH_LIMIT) return json({ error: `一次最多 ${BATCH_LIMIT} 个请求` }, 400);
-    items = requests.map((r) => (r && typeof r === 'object' ? { path: String(r.path), query: String(r.query ?? '') } : { path: '', query: '' }));
-  }
+async function tripAmap(request, env, url, room, auth) {
+  const { requests } = await readJson(request, 200 * 1024);
+  if (!Array.isArray(requests)) return json({ error: '请求格式不对：requests 要是数组' }, 400);
+  if (requests.length > BATCH_LIMIT) return json({ error: `一次最多 ${BATCH_LIMIT} 个请求` }, 400);
+  const items = requests.map((r) => (r && typeof r === 'object' ? { path: String(r.path), query: String(r.query ?? '') } : { path: '', query: '' }));
   // 查询参数：不允许自带 key（任何大小写），去掉会改变返回格式或签名的参数（返回一律是 JSON）
   const STRIP = new Set(['callback', 'output', 'sig']);
   const paramProblem = (query) => [...new URLSearchParams(query).keys()].some((k) => k.toLowerCase() === 'key');
@@ -640,9 +650,12 @@ async function tripAmap(request, env, url, room, auth, sub) {
       : '高德今日配额已用完，北京时间零点前不再调用',
   });
   const spent = new Set(); // 已经用完配额的类别
+  const checked = new Set(); // 每一类的配额标记只读一次（一批最多 40 个请求，标记只有两个）
   for (const i of misses) {
     const cls = quotaClass(items[i].path);
-    if (!spent.has(cls) && Date.now() < (Number(await env.DATA.get(quotaKeyOf(i))) || 0)) spent.add(cls);
+    if (checked.has(cls)) continue;
+    checked.add(cls);
+    if (Date.now() < (Number(await env.DATA.get(quotaKeyOf(i))) || 0)) spent.add(cls);
   }
   const open = misses.filter((i) => !spent.has(quotaClass(items[i].path)));
   for (const i of misses) if (spent.has(quotaClass(items[i].path))) results[i] = blockedOf(i);
@@ -690,9 +703,7 @@ async function tripAmap(request, env, url, room, auth, sub) {
       if (queue.length) await sleep(Math.max(0, 1000 - (Date.now() - started)));
     }
   }
-  if (!single) return json({ results });
-  const [data] = results;
-  return json(data, data.info === 'PATH_NOT_ALLOWED' ? 403 : data.info === 'NETWORK_ERROR' ? 502 : 200);
+  return json({ results });
 }
 
 // ---------- 每个行程一个实例：配置、版本、历史、在线名单 ----------
@@ -739,12 +750,15 @@ export class ConfigRoom {
     const path = url.pathname;
     if (path === '/init') return this.init(await request.json());
     const meta = await this.storage.get('meta');
+    const staleKey = Boolean(meta && 'amapKey' in meta);
     if (meta && 'amapKey' in meta) { // 3.15 以前存下的自己的 Key：收到任何请求都删掉（懒删除）
       delete meta.amapKey;
       await this.storage.put('meta', meta);
     }
     // 全站计数核对邀请码名额时问：这个行程还在不在、是不是还用这个邀请码的公共额度（不用密钥，只回答这两件事）
     if (path === '/exists') return json({ exists: Boolean(meta), invite: meta && meta.mode !== 'own' ? meta.invite || null : null });
+    // 管理接口的一次性清理（scrub-keys）用：上面的懒删除已经清掉了，这里只回报这次有没有清；行程不存在也回答
+    if (path === '/scrub') return json({ exists: Boolean(meta), scrubbed: staleKey });
     if (!meta) { // 行程已删除或到期：和「密钥不对」分开，让编辑页能提示。行程 id 是 10 位随机串，说出「存在与否」不会帮人猜到什么
       return json({ error: '这个行程已经删除或到期', status: '0', info: 'TRIP_GONE' }, 404);
     }
@@ -761,7 +775,6 @@ export class ConfigRoom {
     }
     const body = request.method === 'POST' ? await request.json().catch(() => ({})) : null;
     if (path === '/auth') return this.auth(meta, body);
-    if (path === '/whoami') return json({ ok: true });
     if (path === '/sync') return this.connect(request);
     if (path === '/config' && request.method === 'GET') return this.read(meta);
     if (path === '/config') {
@@ -896,8 +909,13 @@ export class ConfigRoom {
 
   // ---- 数据保留期 ----
   deadlineOf(config, lastEdit) {
-    const m = String(config?.options?.travel_date || '').match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
-    const travel = m ? Date.UTC(+m[1], +m[2] - 1, +m[3]) - 8 * 3600e3 : NaN; // 北京时间当天零点
+    // 去程和返程日期各自解析成北京时间当天零点，取能解析的里最晚的；去程日期照旧算进去，所以保留期只会比旧规则长
+    const dayOf = (text) => {
+      const m = String(text || '').match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+      return m ? Date.UTC(+m[1], +m[2] - 1, +m[3]) - 8 * 3600e3 : NaN;
+    };
+    const days = [dayOf(config?.options?.travel_date), config?.return?.enabled ? dayOf(config.return.date) : NaN].filter(Number.isFinite);
+    const travel = days.length ? Math.max(...days) : NaN;
     const byTravel = Number.isFinite(travel) ? Math.min(travel + RETAIN_AFTER_TRAVEL_MS, lastEdit + RETAIN_TRAVEL_CAP_MS) : 0; // 出行日期填得再远也有上限
     return Math.max(byTravel, lastEdit + RETAIN_IDLE_MS);
   }
@@ -1163,10 +1181,9 @@ export class Usage {
       if (saved.day === today && saved.total > 0) { saved.total -= 1; await this.storage.put('create', saved); }
       return json({ ok: true });
     }
-    if (path === '/create' || path === '/create-check') {
+    if (path === '/create') {
       const { flags } = await this.flagsOf();
       if (flags.creationPaused && !body.admin) return json({ error: '站点暂停了新建行程', info: 'CREATION_PAUSED' }, 503);
-      if (path === '/create-check') return json({ ok: true });
       const saved = (await this.storage.get('create')) || {};
       const stats = saved.day === today ? saved : { day: today, total: 0, ips: {} };
       if (stats.total >= CREATE_PER_DAY) return json({ error: '今天新建的行程太多了，明天再试' }, 429);

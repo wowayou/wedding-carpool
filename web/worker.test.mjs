@@ -56,6 +56,7 @@ beforeEach(() => {
     ASSETS: { fetch: async (req) => new Response(`asset:${new URL(req.url).pathname}`) },
     ROOM: {
       idFromName: (name) => name,
+      idFromString: (id) => id,
       get: (id) => {
         if (!rooms.has(id)) {
           rooms.set(id, new ConfigRoom({ storage: memoryStorage(), getWebSockets: () => sockets, acceptWebSocket() {} }, env));
@@ -104,6 +105,12 @@ async function newTrip(body = {}) {
   return { ...trip, cookie: cookie.split(';')[0], base: `/api/t/${trip.id}` };
 }
 
+// 高德代理只剩批量接口：发一个只含一个请求的批量请求。整个请求被拒（401、409 等）时 data 是 undefined，看 res 和 body
+const amapOne = async (base, path, query, cookie) => {
+  const res = await call(`${base}/amap-batch`, { method: 'POST', cookie, body: { requests: [{ path, query }] } });
+  const body = await res.json();
+  return { res, data: body.results?.[0], body };
+};
 const roomOf2 = (id) => env.ROOM.get(env.ROOM.idFromName(id));
 const sha256hex = async (text) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)))].map((b) => b.toString(16).padStart(2, '0')).join('');
 const save = (t, body) => call(`${t.base}/config`, { method: 'POST', cookie: t.cookie, body });
@@ -178,18 +185,19 @@ test('历史版本：同一人连续保存合并，换人另起一条，可以�
 test('高德代理：只放行白名单，用站长 Key；自己的 Key 模式不代理', async () => {
   const owner = await newTrip(), own = await newTrip({ own: true });
   upstream = [];
-  assert.equal((await call(`${owner.base}/amap/v3/ip`, { cookie: owner.cookie })).status, 403);
+  assert.equal((await amapOne(owner.base, '/v3/ip', '', owner.cookie)).data.info, 'PATH_NOT_ALLOWED');
   // 查询里自带 key（任何大小写）直接拒绝，不对外请求
   for (const q of ['key=client-key', 'KEY=client-key', 'Key=x&a=1']) {
-    assert.equal((await (await call(`${owner.base}/amap/v3/distance?origins=1,1&${q}`, { cookie: owner.cookie })).json()).info, 'PARAM_NOT_ALLOWED');
+    assert.equal((await amapOne(owner.base, '/v3/distance', `origins=1,1&${q}`, owner.cookie)).data.info, 'PARAM_NOT_ALLOWED');
   }
   assert.equal(upstream.length, 0);
-  await call(`${owner.base}/amap/v3/distance?origins=1,1&callback=x&output=xml`, { cookie: owner.cookie });
+  await amapOne(owner.base, '/v3/distance', 'origins=1,1&callback=x&output=xml', owner.cookie);
   assert.equal(new URL(upstream[0]).searchParams.get('callback'), null, '改变返回格式的参数被去掉');
   assert.equal(new URL(upstream[0]).searchParams.get('output'), null);
   await call(`${own.base}/amap-batch`, { method: 'POST', cookie: own.cookie, body: { requests: [{ path: '/v3/distance', query: 'a=1' }] } });
   assert.deepEqual(upstream.map((u) => new URL(u).searchParams.getAll('key').join()), ['server-key'], '自己的 Key 模式不对外请求');
-  assert.equal((await call(`${owner.base}/amap/v3/distance`)).status, 401);
+  assert.equal((await amapOne(owner.base, '/v3/distance', '')).res.status, 401);
+  assert.equal((await call(`${owner.base}/amap/v3/distance?a=1`, { cookie: owner.cookie })).status, 404); // 单个 GET 的代理已经去掉
 });
 
 test('高德结果的节点缓存：最长 1 小时，行车时间和路线 20 分钟；缓存键不含 Key，命中不再调用高德', async () => {
@@ -227,20 +235,20 @@ test('行程每日上限和站长 Key 全站上限', async () => {
 test('配额用完后不再对外请求（站长 Key）；自己的 Key 模式的行程不受影响也不代理', async () => {
   const owner = await newTrip(), own = await newTrip({ own: true });
   globalThis.nextAmapReply = { status: '0', info: 'DAILY_QUERY_OVER_LIMIT' };
-  await call(`${owner.base}/amap/v3/distance?a=1`, { cookie: owner.cookie });
+  await amapOne(owner.base, '/v3/distance', 'a=1', owner.cookie);
   globalThis.nextAmapReply = null;
   upstream = [];
-  assert.equal((await (await call(`${owner.base}/amap/v3/distance?a=2`, { cookie: owner.cookie })).json()).info, 'DAILY_QUERY_OVER_LIMIT');
+  assert.equal((await amapOne(owner.base, '/v3/distance', 'a=2', owner.cookie)).data.info, 'DAILY_QUERY_OVER_LIMIT');
   assert.equal(upstream.length, 0);
-  assert.equal((await (await call(`${own.base}/amap/v3/distance?a=3`, { cookie: own.cookie })).json()).info, 'OWN_KEY_IN_BROWSER');
+  assert.equal((await amapOne(own.base, '/v3/distance', 'a=3', own.cookie)).body.info, 'OWN_KEY_IN_BROWSER');
   assert.equal(upstream.length, 0);
 });
 
-test('v3.15 自己的 Key 模式：代理一律拒绝（批量、单个），不对外请求，不占行程用量', async () => {
+test('v3.15 自己的 Key 模式：代理一律拒绝，不对外请求，不占行程用量', async () => {
   const own = await newTrip({ own: true });
-  const one = await call(`${own.base}/amap/v3/distance?a=1`, { cookie: own.cookie });
-  assert.equal(one.status, 409);
-  const data = await one.json();
+  const one = await amapOne(own.base, '/v3/distance', 'a=1', own.cookie);
+  assert.equal(one.res.status, 409);
+  const data = one.body;
   assert.equal(data.info, 'OWN_KEY_IN_BROWSER');
   assert.match(data.error, /由浏览器直接调用/);
   const batch = await call(`${own.base}/amap-batch`, { method: 'POST', cookie: own.cookie, body: { requests: [{ path: '/v3/distance', query: 'a=1' }] } });
@@ -263,9 +271,32 @@ test('v3.15 懒删除：meta 里还留着旧 amapKey 的行程，收到任何一
   // 旧的自己的 Key 行程之后走浏览器直连，不会拿旧 Key 对外请求
   await storage.put('meta', { ...(await storage.get('meta')), amapKey: OWN_KEY });
   upstream = [];
-  assert.equal((await (await call(`${t.base}/amap/v3/distance?a=1`, { cookie: t.cookie })).json()).info, 'OWN_KEY_IN_BROWSER');
+  assert.equal((await amapOne(t.base, '/v3/distance', 'a=1', t.cookie)).body.info, 'OWN_KEY_IN_BROWSER');
   assert.equal(upstream.length, 0);
   assert.ok(!JSON.stringify([...storage.map]).includes(OWN_KEY));
+});
+
+test('v3.16.1 一次性清理旧 Key：管理接口逐个问行程实例，清掉就不再有，再来一次是 0', async () => {
+  const t = await newTrip({ own: true });
+  const storage = rooms.get(t.id).storage;
+  await storage.put('meta', { ...(await storage.get('meta')), amapKey: OWN_KEY });
+  const realId = 'a'.repeat(64), missingId = 'b'.repeat(64);
+  rooms.set(realId, rooms.get(t.id)); // 假环境里实例 id 就是房间的键：给这个行程一个 64 位十六进制的别名
+  const scrub = (body, cookie) => call('/api/admin/scrub-keys', { method: 'POST', cookie, body });
+  assert.equal((await scrub({ ids: [realId] })).status, 401);
+  const cookie = await adminCookie();
+  const first = await scrub({ ids: [realId, missingId] }, cookie);
+  assert.equal(first.status, 200);
+  assert.deepEqual(await first.json(), { checked: 2, exists: 1, scrubbed: 1 });
+  assert.ok(!('amapKey' in (await storage.get('meta'))));
+  assert.ok(!JSON.stringify([...storage.map]).includes(OWN_KEY));
+  assert.deepEqual(await (await scrub({ ids: [realId, missingId] }, cookie)).json(), { checked: 2, exists: 1, scrubbed: 0 });
+  for (const bad of [{}, { ids: realId }, { ids: [] }, { ids: ['abc'] }, { ids: [realId.toUpperCase()] }, { ids: [realId, 5] }, { ids: Array(41).fill(realId) }]) {
+    assert.equal((await scrub(bad, cookie)).status, 400, JSON.stringify(bad).slice(0, 40));
+  }
+  assert.equal((await scrub({ ids: Array(40).fill(missingId) }, cookie)).status, 200);
+  assert.deepEqual((await adminStats(cookie)).ops.slice(0, 2).map((o) => [o.op, o.target]), [['清理旧的自带 Key', '清掉 0 个 / 查了 40 个'], ['清理旧的自带 Key', '清掉 0 个 / 查了 2 个']]);
+  assert.equal((await call(`${t.base}/scrub`, { cookie: t.cookie })).status, 404); // 客户端到不了行程实例的内部接口
 });
 
 test('配额按接口类别分别停：搜索配额用完不影响测距和路线', async () => {
@@ -424,10 +455,10 @@ test('审计 D-10：编辑口令按最近一小时滑动计数，提示还要等
 
 test('审计 S-8：配额标记自动过期；删除行程后全站名单里不再有它', async () => {
   const t = await newTrip();
-  await call(`${t.base}/amap/v3/distance?a=1`, { cookie: t.cookie }); // 用一次公共额度，进全站名单
+  await amapOne(t.base, '/v3/distance', 'a=1', t.cookie); // 用一次公共额度，进全站名单
   assert.ok(((await env.USAGE.get().storage.get('trips')) || []).some((x) => x.id === t.id));
   globalThis.nextAmapReply = { status: '0', info: 'DAILY_QUERY_OVER_LIMIT' };
-  await call(`${t.base}/amap/v3/distance?a=2`, { cookie: t.cookie });
+  await amapOne(t.base, '/v3/distance', 'a=2', t.cookie);
   const flag = [...env.DATA.kv.entries()].find(([k]) => k.startsWith('amap_quota_until:'));
   assert.ok(flag && flag[1].expiration > Date.now() / 1000, '配额标记要有过期时间');
   globalThis.nextAmapReply = null;
@@ -440,7 +471,7 @@ test('审计 D-7：环境变量能强制暂停公共额度和新建，不依赖�
   const usage = env.USAGE.get();
   usage.env = { FORCE_PUBLIC_PAUSED: '1', FORCE_CREATION_PAUSED: '1' };
   upstream = [];
-  assert.equal((await (await call(`${t.base}/amap/v3/distance?a=1`, { cookie: t.cookie })).json()).info, 'PUBLIC_PAUSED');
+  assert.equal((await amapOne(t.base, '/v3/distance', 'a=1', t.cookie)).data.info, 'PUBLIC_PAUSED');
   assert.equal(upstream.length, 0);
   assert.equal((await call('/api/trips', { method: 'POST', body: { own: true }, ip: '3.3.3.3' })).status, 503);
   assert.equal((await (await call('/api/status')).json()).public.level, 'paused');
@@ -629,6 +660,27 @@ test('数据保留期：出行日期后 60 天和最后编辑后 180 天取较�
   assert.equal(sockets[0].sent.at(-1).type, 'deleted');
 });
 
+test('数据保留期：出行日期取去程和返程里较晚的那天；返程关着就不看返程日期', async () => {
+  const day = 86400e3;
+  const ymd = (offsetDays) => new Date(Date.now() + offsetDays * day + 8 * 3600e3).toISOString().slice(0, 10);
+  const beijing = (d) => Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10)) - 8 * 3600e3;
+  const alarmFor = async (config) => {
+    const t = await newTrip();
+    await save(t, { config, base_version: 1 });
+    return rooms.get(t.id).ctx.storage.alarm;
+  };
+  const far = ymd(300), near = ymd(100);
+  // 只规划返程：按返程日期后 60 天，不是最后编辑后 180 天
+  assert.equal(await alarmFor({ options: { outbound: false }, return: { enabled: true, date: far } }), beijing(far) + 60 * day);
+  // 两段都规划：返程比去程晚按返程，去程比返程晚按去程
+  assert.equal(await alarmFor({ options: { travel_date: near }, return: { enabled: true, date: far } }), beijing(far) + 60 * day);
+  assert.equal(await alarmFor({ options: { travel_date: far }, return: { enabled: true, date: near } }), beijing(far) + 60 * day);
+  // 返程关着但留着返程日期：不看它
+  // （去程在 100 天后：按去程只到 160 天，不足 180 天，所以是最后编辑后 180 天；若看了返程会到 360 天）
+  const idle = await alarmFor({ options: { travel_date: near }, return: { enabled: false, date: far } });
+  assert.ok(Math.abs(idle - (Date.now() + 180 * day)) < 60e3);
+});
+
 test('在线名单和正在编辑的格子', async () => {
   const t = await newTrip();
   const room = rooms.get(t.id);
@@ -647,7 +699,7 @@ test('在线名单和正在编辑的格子', async () => {
 test('额度用完后改用自己的 Key：只改模式（不收 Key）、重置用量、之后不再代理', async () => {
   env.TRIP_DAILY_LIMIT = '1';
   const t = await newTrip();
-  const one = (q) => call(`${t.base}/amap/v3/distance?${q}`, { cookie: t.cookie }).then((r) => r.json());
+  const one = (q) => amapOne(t.base, '/v3/distance', q, t.cookie).then((r) => r.data);
   await one('a=1');
   assert.equal((await one('a=2')).info, 'TRIP_DAILY_LIMIT');
   assert.equal((await call(`${t.base}/own-mode`, { method: 'POST', body: {} })).status, 401);
@@ -656,7 +708,7 @@ test('额度用完后改用自己的 Key：只改模式（不收 Key）、重置
   assert.equal(sockets[0].sent.at(-1).mode, 'own');
   assert.ok(!JSON.stringify([...rooms.get(t.id).storage.map]).includes(OWN_KEY), '带来的 Key 不读不存');
   upstream = [];
-  assert.equal((await one('a=3')).info, 'OWN_KEY_IN_BROWSER');
+  assert.equal((await amapOne(t.base, '/v3/distance', 'a=3', t.cookie)).body.info, 'OWN_KEY_IN_BROWSER');
   assert.equal(upstream.length, 0);
 });
 
@@ -716,7 +768,7 @@ test('邀请码的每日上限、停用后不能再用公共额度', async () =>
   assert.equal(stats.invites[0].usedToday, 2);
   const t2 = await newTrip({ name: '邀请来的2', code: inv.code });
   await call(`/api/admin/invites/${inv.code}`, { method: 'POST', cookie, body: { active: false } });
-  const off = await call(`${t2.base}/amap/v3/distance?b=1`, { cookie: t2.cookie }).then((r) => r.json());
+  const off = (await amapOne(t2.base, '/v3/distance', 'b=1', t2.cookie)).data;
   assert.equal(off.info, 'INVITE_DISABLED');
   assert.match(off.error, /自己的高德 Key/);
   assert.equal((await call('/api/trips', { method: 'POST', body: { code: inv.code } })).status, 403);
@@ -851,11 +903,14 @@ test('编辑口令：设置后新设备要输口令，其他在线连接被请�
   assert.equal((await call(`${t.base}/config`, { cookie: mine })).status, 200);
   assert.equal((await (await call(`${t.base}/config`, { cookie: mine })).json()).editCode, true);
   // 另一台设备只有编辑密钥的 Cookie：所有需要鉴权的路径都进不去，包括实时连接
-  for (const path of ['/config', '/history', '/amap/v3/distance?a=1']) {
+  for (const path of ['/config', '/history']) {
     const res = await call(`${t.base}${path}`, { cookie: t.cookie });
     assert.equal(res.status, 401, path);
     assert.equal((await res.json()).info, 'EDIT_CODE_REQUIRED');
   }
+  const proxy = await amapOne(t.base, '/v3/distance', 'a=1', t.cookie);
+  assert.equal(proxy.res.status, 401);
+  assert.equal(proxy.body.info, 'EDIT_CODE_REQUIRED');
   assert.equal((await call(`${t.base}/sync`, { cookie: t.cookie })).status, 401);
   assert.equal((await call(`${t.base}/delete`, { method: 'POST', cookie: t.cookie })).status, 401);
   assert.equal(upstream.length, 0);
@@ -991,7 +1046,7 @@ test('管理页用公共额度新建行程：要登录，不受单 IP 限制，�
     const t = { ...trip, base: `/api/t/${trip.id}`, cookie: s.headers.get('set-cookie').split(';')[0] };
     const cfg = await (await call(`${t.base}/config`, { cookie: t.cookie })).json();
     assert.deepEqual([cfg.name, cfg.mode], ['站长的0', 'owner']);
-    assert.equal((await call(`${t.base}/amap/v3/distance?a=1`, { cookie: t.cookie })).status, 200); // 用公共额度
+    assert.equal((await amapOne(t.base, '/v3/distance', 'a=1', t.cookie)).res.status, 200); // 用公共额度
   }
   const stats = await (await call('/api/admin/stats', { cookie })).json();
   assert.equal(stats.createdToday, 12);
@@ -1018,7 +1073,7 @@ test('应急开关：暂停公共额度只影响用公共额度的行程，恢�
   assert.match(paused[0].error, /额度/);
   assert.match(paused[0].error, /自己的高德 Key/);
   assert.equal(upstream.length, 0);
-  assert.equal((await call(`${owner.base}/amap/v3/distance?q=1`, { cookie: owner.cookie }).then((r) => r.json())).info, 'PUBLIC_PAUSED');
+  assert.equal((await amapOne(owner.base, '/v3/distance', 'q=1', owner.cookie)).data.info, 'PUBLIC_PAUSED');
   assert.equal((await batchOf(own, lbs(1, 'o'))).info, 'OWN_KEY_IN_BROWSER'); // 自己的 Key 模式不受暂停影响，也不代理
   assert.equal((await adminStats(cookie)).quota.today.lbs, 0); // 没有花站长的额度
   await flags(cookie, { publicPaused: false });
@@ -1342,8 +1397,8 @@ test('统计：新建行程按来源分、发布方案页、方案页被打开�
   await newTrip({ own: true });
   const t = await newTrip(); // 邀请码
   await call('/api/admin/trips', { method: 'POST', cookie: await adminCookie(), body: { name: '管理页建的' } });
-  await call(`${t.base}/amap/v3/distance?a=1`, { cookie: t.cookie });
-  await call(`${t.base}/amap/v3/distance?a=2`, { cookie: t.cookie }); // 同一天第二次：不重复计
+  await amapOne(t.base, '/v3/distance', 'a=1', t.cookie);
+  await amapOne(t.base, '/v3/distance', 'a=2', t.cookie); // 同一天第二次：不重复计
   const { url } = (await publish(t, '<!doctype html>方案')).share;
   await call(url, { headers: HTML });
   await call(url, { headers: { 'user-agent': 'Googlebot/2.1' } }); // 爬虫打开不算

@@ -1,6 +1,6 @@
 // ---------- 「更多」：行程设置、分享、口令、备份（导出和导入）、删除 ----------
 
-import { backend } from './backend.js';
+import { backend, editKey } from './backend.js';
 import { caps } from './caps.js';
 import { alertDialog, confirmDialog, promptDialog, toast } from './dialogs.js';
 import { closeDrawer, openDrawer } from './drawer.js';
@@ -14,7 +14,7 @@ import { rememberTrip, renderTitle } from './trip.js';
 import { $, esc, isPlain, store } from './util.js';
 
 export function openMenu() {
-  const editLink = caps.hasTrip ? `${location.origin}/t/${state.tripId}#k=${store.get('carpool_trips', []).find((t) => t.id === state.tripId)?.key || ''}` : '';
+  const editLink = caps.hasTrip ? `${location.origin}/t/${state.tripId}#k=${editKey() || ''}` : ''; // 和启动时一样：先看地址栏，再看这台设备记住的（存储不可用时也不会给出缺钥匙的链接）
   const share = trip.share || {};
   const shareLink = share.url ? location.origin + share.url : '';
   const expires = trip.expiresAt ? new Date(trip.expiresAt) : null;
@@ -66,9 +66,11 @@ export function openMenu() {
   }
   if ($('#shareCodeBtn')) {
     $('#shareCodeBtn').onclick = async () => {
-      const { share: next } = await backend.shareSettings({ action: 'code', code: $('#shareCode').value });
-      trip.share = next;
-      toast(next.code ? '已设置访问口令，告诉要看方案的人' : '已取消访问口令');
+      try {
+        const { share: next } = await backend.shareSettings({ action: 'code', code: $('#shareCode').value });
+        trip.share = next;
+        toast(next.code ? '已设置访问口令，告诉要看方案的人' : '已取消访问口令');
+      } catch (err) { toast(err.message, 3000, 'danger'); }
     };
   }
   document.querySelectorAll('[data-share]').forEach((b) => {
@@ -78,11 +80,11 @@ export function openMenu() {
         { title: action === 'stop' ? '停止分享？' : '换一个方案页链接？', okText: action === 'stop' ? '停止分享' : '换链接', danger: true });
       if (!ok) return;
       try {
-      const { share: next } = await backend.shareSettings({ action });
-      trip.share = next;
-      if (next.url) navigator.clipboard?.writeText(location.origin + next.url).catch(() => {});
-      toast(action === 'stop' ? '已停止分享' : '已换成新链接，新链接已复制');
-      openMenu();
+        const { share: next } = await backend.shareSettings({ action });
+        trip.share = next;
+        if (next.url) navigator.clipboard?.writeText(location.origin + next.url).catch(() => {});
+        toast(action === 'stop' ? '已停止分享' : '已换成新链接，新链接已复制');
+        openMenu();
       } catch (err) { toast(err.message, 3000, 'danger'); }
     };
   });
@@ -110,12 +112,14 @@ export function openMenu() {
   if ($('#rotateBtn')) {
     $('#rotateBtn').onclick = async () => {
       if (!await confirmDialog('所有人手里的旧链接立即失效，正在编辑的其他人会被请出。新链接只发给需要编辑的人。', { title: '重置编辑链接？', okText: '重置', danger: true })) return;
-      const { key, url } = await backend.rotateKey(me.clientId);
-      rememberTrip(key);
-      history.replaceState(null, '', url);
-      navigator.clipboard?.writeText(location.origin + url).catch(() => {});
-      toast('已重置，新编辑链接已复制', 4000);
-      openMenu();
+      try {
+        const { key, url } = await backend.rotateKey(me.clientId);
+        rememberTrip(key);
+        history.replaceState(null, '', url);
+        navigator.clipboard?.writeText(location.origin + url).catch(() => {});
+        toast('已重置，新编辑链接已复制', 4000);
+        openMenu();
+      } catch (err) { toast(err.message, 3000, 'danger'); }
     };
   }
   if ($('#deleteBtn')) {
@@ -126,7 +130,9 @@ export function openMenu() {
         validate: (v) => (v.trim() === (trip.name || '') ? '' : '名称不对，没有删除'),
       });
       if (typed === null) return;
-      await backend.deleteTrip();
+      try {
+        await backend.deleteTrip();
+      } catch (err) { toast(`没删掉：${err.message}`, 3000, 'danger'); return; }
       store.set('carpool_trips', store.get('carpool_trips', []).filter((t) => t.id !== state.tripId));
       state.dirty = false;
       location.href = '/';
@@ -135,11 +141,13 @@ export function openMenu() {
   if ($('#importBtn')) $('#importBtn').onclick = () => $('#importFile').click();
   if ($('#renameBtn')) {
     $('#renameBtn').onclick = async () => {
-      const { name } = await backend.rename($('#tripName').value);
-      trip.name = name;
-      renderTitle();
-      rememberTrip();
-      toast('已改名');
+      try {
+        const { name } = await backend.rename($('#tripName').value);
+        trip.name = name;
+        renderTitle();
+        rememberTrip();
+        toast('已改名');
+      } catch (err) { toast(err.message, 3000, 'danger'); }
     };
   }
 }

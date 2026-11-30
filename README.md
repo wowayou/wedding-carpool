@@ -58,7 +58,7 @@
   - 站点公共额度按高德的两个类别（路线测距类、搜索类）分别记今天和本月的用量，到月预算就停下提示。月预算默认路线测距类 140000 次、搜索类 4500 次，比高德的免费额度留了余量，可以用可选变量 `OWNER_MONTHLY_LBS_BUDGET`、`OWNER_MONTHLY_SEARCH_BUDGET` 调整。高德没有查询剩余额度的接口，只能自己计数；条款或额度变了，改配置即可。
   - 高德返回配额用完时，按 Key 和接口类别（搜索类、路线测距类）分开记住，北京时间次日零点前这一类不再调用。高德个人开发者的搜索配额比路线类少得多，搜索用完了不影响算行车时间。
   - 到上限都是停下提示，不会继续调用；提示里可以直接改用自己的 Key。
-- **数据保留期**：出行日期过后 60 天、连续 180 天没人编辑，两者取较晚的，到期自动删除行程和方案页；删除前 7 天编辑页会提示。「更多」里可以随时手动删除。
+- **数据保留期**：出行日期（去程和返程里较晚的那天）过后 60 天、连续 180 天没人编辑，两者取较晚的，到期自动删除行程和方案页；删除前 7 天编辑页会提示。「更多」里可以随时手动删除。
 - **其他**：
   - 配置可以导出、导入（JSON）；
   - 公开额度状态：`GET /api/status` 只返回粗粒度信息（`ok`、`tight`、`out`、`paused` 四档、已用百分比、能否新建），节点缓存 60 秒；首页据此显示「今天站点公共额度：已用 23%」，紧张时提示可以改用自己的 Key，接口不可用时整块隐藏；
@@ -144,13 +144,14 @@ Worker（web/worker.js，用 placement.region 固定在香港附近运行，离�
 
 `carpool.py` 是门面兼命令行：原来的 `carpool.X` 都还能用，给 `carpool.progress` 这类变量赋值，会转到真正定义它的模块。网页版加载哪些 Python 文件只写在 `web/py-manifest.json` 一处。
 
-**高德接口**：计算只通过 `geo.AmapLike` 规定的那几个方法调用高德，文档字符串里列了每个方法对应的高德 Web 服务接口和额度类别。现在有四个实现：
+**高德接口**：计算只通过 `geo.AmapLike` 规定的那几个方法调用高德，文档字符串里列了每个方法对应的高德 Web 服务接口和额度类别。现在有五个实现：
 - `geo.Amap`：本地，直连高德；
-- `browser.BrowserAmap`：网页版，经 Worker 代理；
+- `browser.BrowserAmap`：网页版用站点公共额度的行程，经 Worker 代理；
+- `browser.DirectAmap`：网页版用自己的 Key 的行程，浏览器直连高德（3.15）；
 - `browser.TryAmap`：试玩，不联网；
 - 测试里的 `FakeAmap`。
 
-要改成浏览器直接调用、改用 JS API，或者换数据源（天地图、腾讯），只需新写一个满足 `AmapLike` 的实现，求解、行程表、报告、方案页都不用动。测试会检查各个实现都满足接口，也会检查计算里用到的方法都在接口里。
+要换数据源（天地图、腾讯），只需新写一个满足 `AmapLike` 的实现，求解、行程表、报告、方案页都不用动。测试会检查各个实现都满足接口，也会检查计算里用到的方法都在接口里。
 
 计算内核以「一段行程」（leg）为单位求解：去程是车主从家出发接人去目的地，返程是从目的地出发送人。两段互不影响，可以只算其中一段。座位按同行人数算，一组人不拆开。没搭上车的人怎么打车由 `TaxiPool` 安排，结果按「哪些人没搭上车」缓存。方案页由 `share.py` 生成。编辑器是 `ui.html`（本地版、在线版、试玩共用），页面只有结构和样式，脚本是 `web/editor/` 下的 ES 模块：入口 `main.js` 判断是哪种模式；`backend.js` 是三种模式的后端实现，接口相同，并按模式生成一张能力表（`caps`：能不能保存、能不能实际搜索、有没有历史、能不能实时同步……）。其他模块只看能力表，不判断模式，测试会检查这一点。模块之间单向依赖，没有环，也由测试守着。求解之后，每个方案里「谁几点出发、几点到哪、等多久、打车几点汇合」只在行程表（`carpool.timelines`）里算一次，报告、方案页和界面数据都只读它，不再各自推算。`tests/golden/` 里的金标准测试逐字节固定这三样输出：有意改了输出，用 `GOLDEN_UPDATE=1 python3 -m unittest test_carpool.GoldenTest` 重新生成，再看一遍 `git diff`。
 
@@ -182,6 +183,7 @@ npm run deploy                             # 构建 dist/ 并部署
 - `wrangler.jsonc` 的 `assets.run_worker_first` 里的页面路径（`/`、`/demo`、`/try`、`/guide`、`/for/*` 等）让 Worker 先处理再转给静态文件，用来统计页面访问；`not_found_handling: "404-page"` 让不存在的地址返回 `404.html`。这两处和 `web/worker.js` 配套，不要删。
 - 站点地址和搜索引擎收录（构建时读环境变量，在 `npm run build` / `npm run deploy` 前设好）：
   - `SITE_ORIGIN`：站点的完整地址，如 `https://carpool.example.com`（不带路径）。用在页面的 canonical、Open Graph、结构化数据、`sitemap.xml`、`robots.txt` 和 `llms*.txt` 里。不设就是官方站 `https://carpool.eigentime.org`。
+    方案页和报告里的站内链接（「怎么算的」「费用与隐私」等）不看这个变量，跟着打开编辑页的站点地址（3.16.1）。
   - `SITE_INDEXABLE`：设成 `1` 才允许搜索引擎收录。**换了域名又没设它的话，默认不收录**：所有页面加 `<meta name="robots" content="noindex">`，`robots.txt` 只有 `Disallow: /`，不生成 `sitemap.xml`、`llms.txt`、`llms-full.txt`。这样自部署的副本不会和官方站抢搜索结果；想让自己的站被收录再设 `SITE_INDEXABLE=1`。
   - 例：`SITE_ORIGIN=https://carpool.example.com SITE_INDEXABLE=1 npm run deploy`。
   - 自部署的站点请用你自己的名字、域名和标识，不要冒充官方服务：「拼车出行规划」、Eigentime 的名称和标识不授权给分叉使用，见 [`LICENSING.md`](LICENSING.md) 第 5 节。别忘了改 `wrangler.jsonc` 里 `routes` 的域名。
@@ -240,7 +242,7 @@ npm test     # Worker、页面合并逻辑、编辑页静态检查、站点构�
 编辑页的交互用端到端测试验证：
 
 ```bash
-npm run e2e  # 试玩、本地、在线三种模式的 18 个场景，约 2 分钟
+npm run e2e  # 试玩、本地、在线三种模式，以及地图页面、方案页、自己的 Key 的端到端场景，约 5 分钟
 ```
 
 - **什么时候跑**：改了编辑页（`ui.html`、`web/editor/`）、`ui.py` 或 Worker 接口以后，以及每次发布前。它要起本地服务和浏览器，所以不在 `npm test` 里。

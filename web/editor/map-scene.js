@@ -1,4 +1,4 @@
-// ---------- 编辑页的地图：把 state 变成 scene（纯函数，不碰 DOM 和 Leaflet，node 里能直接测） ----------
+// ---------- 编辑页的地图：把 state 变成 scene（纯函数，不碰 DOM，node 里能直接测） ----------
 // scene 的格式见 web/map/scene.js；坐标都是 [lng, lat]。后端给的路线 path 和找站的 trace 是 [lat, lng]，在这里统一翻过来。
 // 颜色写设计变量名（--dest 等），由地图页面取值（深色自动换）。
 

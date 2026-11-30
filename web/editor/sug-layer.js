@@ -19,11 +19,6 @@ export function initSugLayer() {
 export function sugStations() {
   return sug.result && sug.resultKey === sgSettingsKey() ? [...sug.result.stations.map((s) => ({ ...s, listed: true })), ...sug.result.more] : [];
 }
-// 重画找站图层（内容变了）。图例里找站的两行跟着：有图层才有
-export function drawSugLayer() {
-  if (!view.frame || !layerShown) return;
-  setSugLayer(sugParts(sug.trace, sugStations()));
-}
 // 抽屉遮住的那一截通过留白传给地图页面
 export function fitSugLayer() {
   const pts = sugFitPoints(sug.trace, sugStations());
@@ -33,7 +28,8 @@ export function fitSugLayer() {
   requestFit({ points: pts, padding: { top: 16, right: covered + 16, bottom: 16, left: 16 }, maxZoom: 12 });
   return true;
 }
-// 图层该不该显示：抽屉开在「推荐车站」上（或者在手机上点了「去地图上看」），而且开关是开的
+// 图层该不该显示：抽屉开在「推荐车站」上（或者在手机上点了「去地图上看」），而且开关是开的。
+// redraw：找站内容变了（估算、找完、改了图层开关），显示着就重画。图例里找站的两行跟着：有图层才有
 let layerShown = false;
 export function syncSugLayer(redraw = false) {
   if (!view.frame) return;

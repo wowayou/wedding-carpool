@@ -193,7 +193,7 @@ test('试玩模式：只在在线站点的 /try 或 /try.html 启用，加载示
   assert.equal(capsFor('try').canSave, false);
   assert.match(src.sync, /export function connectSync\(\) \{\n  if \(!caps\.liveSync/);
   assert.match(src.sync, /export async function save\(quiet\) \{\n  if \(!caps\.canSave\) return;/);
-  assert.match(src.backend, /createPy\(\(\) => \(\{ try: true \}\)\)/); // 计算环境用不联网的 TryAmap
+  assert.match(src.backend, /createPy\(\(\) => \(\{ try: true, origin: location\.origin \}\)\)/); // 计算环境用不联网的 TryAmap
 });
 
 test('试玩模式：隐藏发布按钮，只留「看示例方案页」', () => {
@@ -448,6 +448,7 @@ test('三种模式都把 plan_only 传给后端', async () => {
   }
   const realWorker = globalThis.Worker;
   globalThis.Worker = FakeWorker;
+  globalThis.location = { origin: 'http://localhost' }; // 初始化参数带 origin: location.origin
   const run = async (mode, planOnly) => {
     const calls = stubFetch((url) => (url === '/stations12306.json' ? { stations: { 黄山北: 1 }, cities: {} } : {}));
     try {
@@ -468,7 +469,7 @@ test('三种模式都把 plan_only 传给后端', async () => {
       assert.deepEqual([...worker.args.valid_names], ['黄山北']);
       assert.equal((await run(mode, false)).worker.args.plan_only, false);
     }
-  } finally { globalThis.Worker = realWorker; }
+  } finally { globalThis.Worker = realWorker; delete globalThis.location; }
 });
 
 test('试玩模式：能估算，但「开始找」不能点，并写明原因；点了也不会调用后端搜索', async () => {
@@ -690,7 +691,7 @@ test('设计规范的「交互规范」里点名的函数、类名、属性在�
   assert.deepEqual(missing, [], `规范里点名但代码里找不到：${missing.join('、')}`);
   // 关键的几个：规范里要写到，代码里要有定义
   for (const fn of ['openDrawer', 'closeDrawer', 'openDialog', 'confirmDialog', 'promptDialog', 'alertDialog', 'toast', 'sgFieldHtml', 'sgSummary', 'sgProblems', 'setSuggest',
-    'scheduleSugEstimate', 'runSugEstimate', 'startProgress', 'updateProgress', 'stopProgress', 'syncSugLayer', 'drawSugLayer', 'clearSugLayer', 'sgTags', 'sgGroupBy',
+    'scheduleSugEstimate', 'runSugEstimate', 'startProgress', 'updateProgress', 'stopProgress', 'syncSugLayer', 'clearSugLayer', 'sgTags', 'sgGroupBy',
     'isStale', 'updateStale', 'reportError', 'showQuota', 'decorateSoon', 'problemsDialog', 'jumpTo', 'setPane', 'sugOpen', 'sgSyncFromCfg', 'updatePlanDot', 'renderEmptyPlan']) {
     assert.ok(spec.includes(fn), `规范里应该写到 ${fn}`);
     assert.match(editorAll, new RegExp(`(?:function ${fn}\\b|const ${fn} = )`), `代码里没有 ${fn} 的定义`);
@@ -1088,6 +1089,7 @@ test('v3.15 自己的 Key 模式：这台设备没有 Key 时，计算和搜索�
   const FakeWorker = fakeWorkerClass();
   const realWorker = globalThis.Worker;
   globalThis.Worker = FakeWorker;
+  globalThis.location = { origin: 'http://localhost' }; // 初始化参数带 origin: location.origin
   try {
     await withStorage(async () => {
       fresh('online');
@@ -1098,13 +1100,14 @@ test('v3.15 自己的 Key 模式：这台设备没有 Key 时，计算和搜索�
       }
       assert.equal(FakeWorker.sent.length, 0);
     });
-  } finally { globalThis.Worker = realWorker; }
+  } finally { globalThis.Worker = realWorker; delete globalThis.location; }
 });
 
 test('v3.15 自己的 Key 模式：初始化把本机的 Key 交给计算线程；每次调用带今天已用次数；线程报的用量写回本机；改了模式或换了 Key 重新初始化', async () => {
   const FakeWorker = fakeWorkerClass();
   const realWorker = globalThis.Worker;
   globalThis.Worker = FakeWorker;
+  globalThis.location = { origin: 'http://localhost' }; // 初始化参数带 origin: location.origin
   const own = await import('./editor/own-key.js');
   const today = bjDate(Date.now());
   try {
@@ -1117,7 +1120,7 @@ test('v3.15 自己的 Key 模式：初始化把本机的 Key 交给计算线程�
       FakeWorker.report = { day: today, count: 43 };
       await backend.search('北京', null, false);
       const [init, call] = FakeWorker.sent;
-      assert.deepEqual(plain(init), { id: 0, method: 'init', args: { base: '/api/t/abcdefghij', own_key: KEY } });
+      assert.deepEqual(plain(init), { id: 0, method: 'init', args: { base: '/api/t/abcdefghij', own_key: KEY, origin: 'http://localhost' } });
       assert.equal(call.method, 'search');
       assert.deepEqual(plain(call.args.own_used), { day: today, count: 40 });
       assert.equal(own.ownUsage('abcdefghij').count, 43, '线程报的用量写回本机');
@@ -1132,17 +1135,18 @@ test('v3.15 自己的 Key 模式：初始化把本机的 Key 交给计算线程�
       trip.mode = 'owner';
       await backend.search('上海', null, false);
       const last = FakeWorker.sent.filter((m) => m.method === 'init').at(-1);
-      assert.deepEqual(plain(last.args), { base: '/api/t/abcdefghij' });
+      assert.deepEqual(plain(last.args), { base: '/api/t/abcdefghij', origin: 'http://localhost' });
       assert.ok(!('own_used' in FakeWorker.sent.at(-1).args));
       assert.equal(FakeWorker.created, 1, '同一个计算线程');
     });
-  } finally { globalThis.Worker = realWorker; }
+  } finally { globalThis.Worker = realWorker; delete globalThis.location; }
 });
 
 test('v3.15 公共额度和试玩的行程不碰本机的 Key', async () => {
   const FakeWorker = fakeWorkerClass();
   const realWorker = globalThis.Worker;
   globalThis.Worker = FakeWorker;
+  globalThis.location = { origin: 'http://localhost' }; // 初始化参数带 origin: location.origin
   const own = await import('./editor/own-key.js');
   try {
     await withStorage(async () => {
@@ -1151,14 +1155,14 @@ test('v3.15 公共额度和试玩的行程不碰本机的 Key', async () => {
       state.tripId = 'abcdefghij';
       trip.mode = 'owner';
       await backend.search('北京', null, false);
-      assert.deepEqual(plain(FakeWorker.sent[0].args), { base: '/api/t/abcdefghij' });
+      assert.deepEqual(plain(FakeWorker.sent[0].args), { base: '/api/t/abcdefghij', origin: 'http://localhost' });
       FakeWorker.sent = [];
       fresh('try');
       await backend.plan({});
-      assert.deepEqual(plain(FakeWorker.sent[0].args), { try: true });
+      assert.deepEqual(plain(FakeWorker.sent[0].args), { try: true, origin: 'http://localhost' });
       assert.ok(!JSON.stringify(FakeWorker.sent).includes(KEY));
     });
-  } finally { globalThis.Worker = realWorker; }
+  } finally { globalThis.Worker = realWorker; delete globalThis.location; }
 });
 
 test('v3.15 改用自己的 Key：只通知服务端改模式，请求体不带 Key', async () => {

@@ -23,7 +23,6 @@ OUT = Path(__file__).with_name("demo.html")
 def demo_map(h: str) -> str:
     """方案页的地图 iframe 改成示例页的：嵌 /map（同源，有底图）、postMessage 只发给本站。"""
     for old, new in (
-        (' referrerpolicy="no-referrer-when-downgrade"', ""),
         ("frame.src = '/map/share'", "frame.src = '/map'"),
         ("// 地图画在 /map/share 的 iframe 里（那个页面不带 Key、不加载高德，只画点、线和标签，没有底图；图例不画在地图里，只在地图下面写成文字；方案页自己不放行任何外部脚本）。",
          "// 地图画在 /map 的 iframe 里（高德 JS API 在那个页面里加载，有底图；示例页自己不放行任何外部脚本）。"),
