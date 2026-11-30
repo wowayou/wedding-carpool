@@ -47,7 +47,8 @@ const BOT_NAMES = new Set(BOT_RULES.map(([name]) => name));
 // 页面访问只统计这些路径（/guide/*、/for/* 只算存在的页面，见 route）
 const PAGE_PATH_RE = /^\/(?:|demo|try|guide(?:\/[a-z0-9-]+)?|for\/[a-z0-9-]+|privacy|about)$/;
 const CREATE_PER_IP_PER_DAY = 10;
-// 数据保留期：出行日期后 60 天、最后一次编辑后 180 天，取较晚的那个；到期由行程实例的定时任务删除
+// 数据保留期：出行日期后 60 天、最后一次编辑后 180 天，取较晚的那个；到期由行程实例的定时任务删除。
+// 出行日期取去程日期和（开了返程时的）返程日期里较晚的那天：只规划返程、或返程在去程之后很久时，不能按去程日期早早删掉
 const RETAIN_AFTER_TRAVEL_MS = 60 * 86400e3;
 const RETAIN_IDLE_MS = 180 * 86400e3;
 const SHARE_ATTEMPTS_PER_HOUR = 200; // 方案页访问口令每个方案页每小时的总上限（各来源合计）
@@ -916,8 +917,13 @@ export class ConfigRoom {
 
   // ---- 数据保留期 ----
   deadlineOf(config, lastEdit) {
-    const m = String(config?.options?.travel_date || '').match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
-    const travel = m ? Date.UTC(+m[1], +m[2] - 1, +m[3]) - 8 * 3600e3 : NaN; // 北京时间当天零点
+    // 去程和返程日期各自解析成北京时间当天零点，取能解析的里最晚的；去程日期照旧算进去，所以保留期只会比旧规则长
+    const dayOf = (text) => {
+      const m = String(text || '').match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+      return m ? Date.UTC(+m[1], +m[2] - 1, +m[3]) - 8 * 3600e3 : NaN;
+    };
+    const days = [dayOf(config?.options?.travel_date), config?.return?.enabled ? dayOf(config.return.date) : NaN].filter(Number.isFinite);
+    const travel = days.length ? Math.max(...days) : NaN;
     const byTravel = Number.isFinite(travel) ? Math.min(travel + RETAIN_AFTER_TRAVEL_MS, lastEdit + RETAIN_TRAVEL_CAP_MS) : 0; // 出行日期填得再远也有上限
     return Math.max(byTravel, lastEdit + RETAIN_IDLE_MS);
   }

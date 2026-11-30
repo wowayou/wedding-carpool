@@ -653,6 +653,27 @@ test('数据保留期：出行日期后 60 天和最后编辑后 180 天取较�
   assert.equal(sockets[0].sent.at(-1).type, 'deleted');
 });
 
+test('数据保留期：出行日期取去程和返程里较晚的那天；返程关着就不看返程日期', async () => {
+  const day = 86400e3;
+  const ymd = (offsetDays) => new Date(Date.now() + offsetDays * day + 8 * 3600e3).toISOString().slice(0, 10);
+  const beijing = (d) => Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10)) - 8 * 3600e3;
+  const alarmFor = async (config) => {
+    const t = await newTrip();
+    await save(t, { config, base_version: 1 });
+    return rooms.get(t.id).ctx.storage.alarm;
+  };
+  const far = ymd(300), near = ymd(100);
+  // 只规划返程：按返程日期后 60 天，不是最后编辑后 180 天
+  assert.equal(await alarmFor({ options: { outbound: false }, return: { enabled: true, date: far } }), beijing(far) + 60 * day);
+  // 两段都规划：返程比去程晚按返程，去程比返程晚按去程
+  assert.equal(await alarmFor({ options: { travel_date: near }, return: { enabled: true, date: far } }), beijing(far) + 60 * day);
+  assert.equal(await alarmFor({ options: { travel_date: far }, return: { enabled: true, date: near } }), beijing(far) + 60 * day);
+  // 返程关着但留着返程日期：不看它
+  // （去程在 100 天后：按去程只到 160 天，不足 180 天，所以是最后编辑后 180 天；若看了返程会到 360 天）
+  const idle = await alarmFor({ options: { travel_date: near }, return: { enabled: false, date: far } });
+  assert.ok(Math.abs(idle - (Date.now() + 180 * day)) < 60e3);
+});
+
 test('在线名单和正在编辑的格子', async () => {
   const t = await newTrip();
   const room = rooms.get(t.id);
