@@ -358,7 +358,7 @@ async function tripApi(request, env, url, id, sub, ctx) {
   if (request.headers.get('upgrade') === 'websocket' && request.headers.get('origin') !== url.origin) {
     return json({ error: '只接受本站发起的连接' }, 403); // 防止其他网站借用户的 Cookie 建立同步连接
   }
-  if (sub === '/amap-batch' || sub.startsWith('/amap/')) return tripAmap(request, env, url, room, auth, sub);
+  if (sub === '/amap-batch' && request.method === 'POST') return tripAmap(request, env, url, room, auth);
   if (sub === '/page' && request.method === 'POST') return publishPage(request, env, url, room, auth, ctx);
   if (sub === '/share' && request.method === 'POST') return shareSettings(request, env, room, auth);
   if (sub === '/rotate-key' && request.method === 'POST') return rotateKey(request, env, url, room, auth, id);
@@ -614,17 +614,11 @@ function ownerLimitError(reason, cls) {
   return { status: '0', info, error: errors[reason] || '站点今天共用的高德额度已用完。明天再试，或者改用自己的高德 Key' };
 }
 
-async function tripAmap(request, env, url, room, auth, sub) {
-  let items;
-  const single = sub.startsWith('/amap/');
-  if (single) {
-    items = [{ path: sub.slice('/amap'.length), query: url.search.slice(1) }];
-  } else {
-    const { requests } = await readJson(request, 200 * 1024);
-    if (!Array.isArray(requests)) return json({ error: '请求格式不对：requests 要是数组' }, 400);
-    if (requests.length > BATCH_LIMIT) return json({ error: `一次最多 ${BATCH_LIMIT} 个请求` }, 400);
-    items = requests.map((r) => (r && typeof r === 'object' ? { path: String(r.path), query: String(r.query ?? '') } : { path: '', query: '' }));
-  }
+async function tripAmap(request, env, url, room, auth) {
+  const { requests } = await readJson(request, 200 * 1024);
+  if (!Array.isArray(requests)) return json({ error: '请求格式不对：requests 要是数组' }, 400);
+  if (requests.length > BATCH_LIMIT) return json({ error: `一次最多 ${BATCH_LIMIT} 个请求` }, 400);
+  const items = requests.map((r) => (r && typeof r === 'object' ? { path: String(r.path), query: String(r.query ?? '') } : { path: '', query: '' }));
   // 查询参数：不允许自带 key（任何大小写），去掉会改变返回格式或签名的参数（返回一律是 JSON）
   const STRIP = new Set(['callback', 'output', 'sig']);
   const paramProblem = (query) => [...new URLSearchParams(query).keys()].some((k) => k.toLowerCase() === 'key');
@@ -709,9 +703,7 @@ async function tripAmap(request, env, url, room, auth, sub) {
       if (queue.length) await sleep(Math.max(0, 1000 - (Date.now() - started)));
     }
   }
-  if (!single) return json({ results });
-  const [data] = results;
-  return json(data, data.info === 'PATH_NOT_ALLOWED' ? 403 : data.info === 'NETWORK_ERROR' ? 502 : 200);
+  return json({ results });
 }
 
 // ---------- 每个行程一个实例：配置、版本、历史、在线名单 ----------
