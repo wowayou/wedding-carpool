@@ -2397,7 +2397,7 @@ class ShareStyleTest(unittest.TestCase):
         # 地图（v3.16）：iframe 嵌 /map/share，没有 Leaflet、cdnjs、高德瓦片；深色由 scene 的 theme 交给地图页面，页面里没有瓦片滤镜
         self.assertIn('<iframe id="mapFrame"', html)
         self.assertIn("frame.src = '/map/share'", html)
-        self.assertIn('referrerpolicy="no-referrer-when-downgrade"', html)
+        self.assertNotIn("referrerpolicy", html)  # /map/share 不看 Referer，沙箱里的方案页本来也发不出 Referer（docs/v3.16-plan.md 切片 1、4）
         self.assertIn("postMessage({ type: 'scene'", html)
         for gone in ("leaflet", "Leaflet", "cdnjs", "autonavi", "L.map"):
             self.assertNotIn(gone, html)

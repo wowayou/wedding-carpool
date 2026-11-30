@@ -53,7 +53,6 @@ export const SCENE_VERSION = 1;
 export const MSG = { SCENE: 'scene', RESIZE: 'resize', READY: 'ready', DRAWN: 'drawn', FAIL: 'fail' };
 export const KINDS = ['venue', 'st', 'car', 'home'];
 export const THEMES = ['light', 'dark'];
-export const RENDERERS = ['amap', 'plain'];
 // 点的颜色取自设计变量（design.css）
 export const POINT_VARS = { venue: '--dest', st: '--station', car: '--drive', home: '--ride' };
 export const DEFAULT_RADIUS = { venue: 10, st: 6, car: 7, home: 7 };

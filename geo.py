@@ -151,7 +151,8 @@ class Amap:
     def prefetch(self, queries: list[tuple[str, dict]]) -> None:
         """批量预取一组请求放进缓存。本地直连高德够快，不需要；网页版里改成一次发给 Worker 并发请求。"""
 
-    # 下面两个方法在网页版里被替换：请求改发到 Worker 的 /api/amap 代理，Key 不进浏览器
+    # 下面两个方法在网页版里被替换（browser.py）：公共额度的行程（BrowserAmap）两个都换，请求发到 Worker 的高德代理，
+    # 站长的 Key 不进浏览器；自己的 Key 的行程（DirectAmap）只换 _fetch，在浏览器里直连高德
     def _url(self, path: str, query: str) -> str:
         return f"{API}{path}?{query}&{urllib.parse.urlencode({'key': self.key})}"
 
@@ -319,7 +320,7 @@ class AmapLike(Protocol):
     谁实现了它：Amap（本地直连高德）、browser.BrowserAmap（网页版公共额度，经 Worker 代理）、
     browser.DirectAmap（网页版自己的 Key，浏览器直连高德）、
     browser.TryAmap（试玩，不联网、按直线估算，查地点和公交的方法直接报错）、test_carpool.FakeAmap（离线测试）。
-    换数据源（浏览器直接调用、JS API、天地图、腾讯地图等）时，写一个满足它的类传给 carpool.run / service.compute 即可。
+    换数据源（天地图、腾讯地图等）时，写一个满足它的类传给 carpool.run / service.compute 即可。
 
     计算用到的高德服务类别（评估替代方案、和高德谈额度时看这张表）：
 

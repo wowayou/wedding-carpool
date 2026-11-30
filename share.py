@@ -492,7 +492,7 @@ TEMPLATE = """<!doctype html>
       <button class="btn ghost" id="printBtn" type="button">打印 / 存为 PDF</button>
     </div>
   </header>
-  <div id="map"><iframe id="mapFrame" title="地图" referrerpolicy="no-referrer-when-downgrade"></iframe></div>
+  <div id="map"><iframe id="mapFrame" title="地图"></iframe></div>
   @@legend@@
   @@body@@
   @@back@@

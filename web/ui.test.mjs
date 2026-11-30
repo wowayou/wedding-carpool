@@ -690,7 +690,7 @@ test('设计规范的「交互规范」里点名的函数、类名、属性在�
   assert.deepEqual(missing, [], `规范里点名但代码里找不到：${missing.join('、')}`);
   // 关键的几个：规范里要写到，代码里要有定义
   for (const fn of ['openDrawer', 'closeDrawer', 'openDialog', 'confirmDialog', 'promptDialog', 'alertDialog', 'toast', 'sgFieldHtml', 'sgSummary', 'sgProblems', 'setSuggest',
-    'scheduleSugEstimate', 'runSugEstimate', 'startProgress', 'updateProgress', 'stopProgress', 'syncSugLayer', 'drawSugLayer', 'clearSugLayer', 'sgTags', 'sgGroupBy',
+    'scheduleSugEstimate', 'runSugEstimate', 'startProgress', 'updateProgress', 'stopProgress', 'syncSugLayer', 'clearSugLayer', 'sgTags', 'sgGroupBy',
     'isStale', 'updateStale', 'reportError', 'showQuota', 'decorateSoon', 'problemsDialog', 'jumpTo', 'setPane', 'sugOpen', 'sgSyncFromCfg', 'updatePlanDot', 'renderEmptyPlan']) {
     assert.ok(spec.includes(fn), `规范里应该写到 ${fn}`);
     assert.match(editorAll, new RegExp(`(?:function ${fn}\\b|const ${fn} = )`), `代码里没有 ${fn} 的定义`);

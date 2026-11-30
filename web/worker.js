@@ -153,7 +153,7 @@ const FORWARDABLE = [
   ['GET', /^\/history$/], ['GET', /^\/history\/\d+$/], ['POST', /^\/restore$/], ['POST', /^\/rename$/],
 ];
 // 行程实例里只接受内部请求的路径
-const ROOM_INTERNAL_ONLY = new Set(['/init', '/exists', '/auth', '/whoami', '/published', '/share', '/rotate', '/edit-code', '/amap-take', '/amap-refund', '/set-own-mode', '/delete']);
+const ROOM_INTERNAL_ONLY = new Set(['/init', '/exists', '/auth', '/published', '/share', '/rotate', '/edit-code', '/amap-take', '/amap-refund', '/set-own-mode', '/delete']);
 const TRIP_MODES = new Set(['owner', 'own']);
 
 // ---------- 流量统计：写入 Usage 实例，不拖慢响应 ----------
@@ -466,7 +466,7 @@ function codePage(id, message, status) {
 // 方案页的 HTML 是编辑者的浏览器生成后上传的，不能当作本站的可信代码：放进沙箱（独立的匿名来源），
 // 读不到本站的 localStorage（里面有编辑链接）和 Cookie；只放行内嵌的脚本和样式，不能发请求、不能提交表单。
 // 地图（v3.16 起）画在 iframe 里：frame-src 只放本站，嵌的是 /map/share（只用不带底图的画法，不加载高德；方案页自己不放行任何外部脚本）。
-// 旧方案页（3.15 以前发布的）HTML 里还是 Leaflet：脚本、样式、瓦片都被这套策略拦下，页面里「Leaflet 没加载就把地图那块藏起来」的老逻辑生效，
+// 旧方案页（3.16 以前发布的）HTML 里还是 Leaflet：脚本、样式、瓦片都被这套策略拦下，页面里「Leaflet 没加载就把地图那块藏起来」的老逻辑生效，
 // 所以旧方案页不显示地图，其余照常；重新发布一次就有新地图。
 const SHARE_CSP = [
   'sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox allow-modals allow-top-navigation-by-user-activation',
@@ -640,9 +640,12 @@ async function tripAmap(request, env, url, room, auth, sub) {
       : '高德今日配额已用完，北京时间零点前不再调用',
   });
   const spent = new Set(); // 已经用完配额的类别
+  const checked = new Set(); // 每一类的配额标记只读一次（一批最多 40 个请求，标记只有两个）
   for (const i of misses) {
     const cls = quotaClass(items[i].path);
-    if (!spent.has(cls) && Date.now() < (Number(await env.DATA.get(quotaKeyOf(i))) || 0)) spent.add(cls);
+    if (checked.has(cls)) continue;
+    checked.add(cls);
+    if (Date.now() < (Number(await env.DATA.get(quotaKeyOf(i))) || 0)) spent.add(cls);
   }
   const open = misses.filter((i) => !spent.has(quotaClass(items[i].path)));
   for (const i of misses) if (spent.has(quotaClass(items[i].path))) results[i] = blockedOf(i);
@@ -761,7 +764,6 @@ export class ConfigRoom {
     }
     const body = request.method === 'POST' ? await request.json().catch(() => ({})) : null;
     if (path === '/auth') return this.auth(meta, body);
-    if (path === '/whoami') return json({ ok: true });
     if (path === '/sync') return this.connect(request);
     if (path === '/config' && request.method === 'GET') return this.read(meta);
     if (path === '/config') {
@@ -1163,10 +1165,9 @@ export class Usage {
       if (saved.day === today && saved.total > 0) { saved.total -= 1; await this.storage.put('create', saved); }
       return json({ ok: true });
     }
-    if (path === '/create' || path === '/create-check') {
+    if (path === '/create') {
       const { flags } = await this.flagsOf();
       if (flags.creationPaused && !body.admin) return json({ error: '站点暂停了新建行程', info: 'CREATION_PAUSED' }, 503);
-      if (path === '/create-check') return json({ ok: true });
       const saved = (await this.storage.get('create')) || {};
       const stats = saved.day === today ? saved : { day: today, total: 0, ips: {} };
       if (stats.total >= CREATE_PER_DAY) return json({ error: '今天新建的行程太多了，明天再试' }, 429);
