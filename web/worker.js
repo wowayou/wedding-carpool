@@ -153,7 +153,8 @@ const FORWARDABLE = [
   ['GET', /^\/history$/], ['GET', /^\/history\/\d+$/], ['POST', /^\/restore$/], ['POST', /^\/rename$/],
 ];
 // 行程实例里只接受内部请求的路径
-const ROOM_INTERNAL_ONLY = new Set(['/init', '/exists', '/auth', '/published', '/share', '/rotate', '/edit-code', '/amap-take', '/amap-refund', '/set-own-mode', '/delete']);
+const ROOM_INTERNAL_ONLY = new Set(['/init', '/exists', '/auth', '/published', '/share', '/rotate', '/edit-code', '/amap-take', '/amap-refund', '/set-own-mode', '/scrub', '/delete']);
+const SCRUB_BATCH_LIMIT = 40; // 一次最多清理的实例数：免费套餐每次请求的子请求上限是 50，每个实例占一次
 const TRIP_MODES = new Set(['owner', 'own']);
 
 // ---------- 流量统计：写入 Usage 实例，不拖慢响应 ----------
@@ -296,6 +297,20 @@ async function adminApi(request, env, url, ctx) {
   }
   const one = sub.match(/^\/invites\/([a-z2-9]{8})$/);
   if (one && post) return usage.fetch(internal('/invite-update', { code: one[1], ...(await readJson(request, 1024)) }));
+  if (sub === '/scrub-keys' && post) { // 一次性清理 3.15 以前存下的自带 Key（脚本 web/scrub-old-keys.mjs 调用）
+    const { ids } = await readJson(request, 8 * 1024);
+    if (!Array.isArray(ids) || ids.length < 1 || ids.length > SCRUB_BATCH_LIMIT) return json({ error: `ids 要是数组，一次 1 到 ${SCRUB_BATCH_LIMIT} 个` }, 400);
+    if (!ids.every((id) => typeof id === 'string' && /^[0-9a-f]{64}$/.test(id))) return json({ error: 'ids 里每个都要是 64 位十六进制的实例 id' }, 400);
+    let exists = 0, scrubbed = 0;
+    for (const id of ids) {
+      const res = await env.ROOM.get(env.ROOM.idFromString(id)).fetch(internal('/scrub', {}));
+      const r = await res.json();
+      if (r.exists) exists += 1;
+      if (r.scrubbed) scrubbed += 1;
+    }
+    await usage.fetch(internal('/admin-log', { op: '清理旧的自带 Key', target: `清掉 ${scrubbed} 个 / 查了 ${ids.length} 个` }));
+    return json({ checked: ids.length, exists, scrubbed });
+  }
   const block = sub.match(/^\/trip-block\/([a-z2-9]{10})$/);
   if (block && post) return usage.fetch(internal('/trip-block', { id: block[1], ...(await readJson(request, 1024)) }));
   return json({ error: 'not found' }, 404);
@@ -742,12 +757,15 @@ export class ConfigRoom {
     const path = url.pathname;
     if (path === '/init') return this.init(await request.json());
     const meta = await this.storage.get('meta');
+    const staleKey = Boolean(meta && 'amapKey' in meta);
     if (meta && 'amapKey' in meta) { // 3.15 以前存下的自己的 Key：收到任何请求都删掉（懒删除）
       delete meta.amapKey;
       await this.storage.put('meta', meta);
     }
     // 全站计数核对邀请码名额时问：这个行程还在不在、是不是还用这个邀请码的公共额度（不用密钥，只回答这两件事）
     if (path === '/exists') return json({ exists: Boolean(meta), invite: meta && meta.mode !== 'own' ? meta.invite || null : null });
+    // 管理接口的一次性清理（scrub-keys）用：上面的懒删除已经清掉了，这里只回报这次有没有清；行程不存在也回答
+    if (path === '/scrub') return json({ exists: Boolean(meta), scrubbed: staleKey });
     if (!meta) { // 行程已删除或到期：和「密钥不对」分开，让编辑页能提示。行程 id 是 10 位随机串，说出「存在与否」不会帮人猜到什么
       return json({ error: '这个行程已经删除或到期', status: '0', info: 'TRIP_GONE' }, 404);
     }

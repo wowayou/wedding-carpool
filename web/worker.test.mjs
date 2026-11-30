@@ -56,6 +56,7 @@ beforeEach(() => {
     ASSETS: { fetch: async (req) => new Response(`asset:${new URL(req.url).pathname}`) },
     ROOM: {
       idFromName: (name) => name,
+      idFromString: (id) => id,
       get: (id) => {
         if (!rooms.has(id)) {
           rooms.set(id, new ConfigRoom({ storage: memoryStorage(), getWebSockets: () => sockets, acceptWebSocket() {} }, env));
@@ -266,6 +267,29 @@ test('v3.15 懒删除：meta 里还留着旧 amapKey 的行程，收到任何一
   assert.equal((await (await call(`${t.base}/amap/v3/distance?a=1`, { cookie: t.cookie })).json()).info, 'OWN_KEY_IN_BROWSER');
   assert.equal(upstream.length, 0);
   assert.ok(!JSON.stringify([...storage.map]).includes(OWN_KEY));
+});
+
+test('v3.16.1 一次性清理旧 Key：管理接口逐个问行程实例，清掉就不再有，再来一次是 0', async () => {
+  const t = await newTrip({ own: true });
+  const storage = rooms.get(t.id).storage;
+  await storage.put('meta', { ...(await storage.get('meta')), amapKey: OWN_KEY });
+  const realId = 'a'.repeat(64), missingId = 'b'.repeat(64);
+  rooms.set(realId, rooms.get(t.id)); // 假环境里实例 id 就是房间的键：给这个行程一个 64 位十六进制的别名
+  const scrub = (body, cookie) => call('/api/admin/scrub-keys', { method: 'POST', cookie, body });
+  assert.equal((await scrub({ ids: [realId] })).status, 401);
+  const cookie = await adminCookie();
+  const first = await scrub({ ids: [realId, missingId] }, cookie);
+  assert.equal(first.status, 200);
+  assert.deepEqual(await first.json(), { checked: 2, exists: 1, scrubbed: 1 });
+  assert.ok(!('amapKey' in (await storage.get('meta'))));
+  assert.ok(!JSON.stringify([...storage.map]).includes(OWN_KEY));
+  assert.deepEqual(await (await scrub({ ids: [realId, missingId] }, cookie)).json(), { checked: 2, exists: 1, scrubbed: 0 });
+  for (const bad of [{}, { ids: realId }, { ids: [] }, { ids: ['abc'] }, { ids: [realId.toUpperCase()] }, { ids: [realId, 5] }, { ids: Array(41).fill(realId) }]) {
+    assert.equal((await scrub(bad, cookie)).status, 400, JSON.stringify(bad).slice(0, 40));
+  }
+  assert.equal((await scrub({ ids: Array(40).fill(missingId) }, cookie)).status, 200);
+  assert.deepEqual((await adminStats(cookie)).ops.slice(0, 2).map((o) => [o.op, o.target]), [['清理旧的自带 Key', '清掉 0 个 / 查了 40 个'], ['清理旧的自带 Key', '清掉 0 个 / 查了 2 个']]);
+  assert.equal((await call(`${t.base}/scrub`, { cookie: t.cookie })).status, 404); // 客户端到不了行程实例的内部接口
 });
 
 test('配额按接口类别分别停：搜索配额用完不影响测距和路线', async () => {
