@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import re
 import sys
 import time
 import urllib.parse
@@ -212,6 +213,8 @@ def handle(method: str, args_json: str) -> str:
     try:
         _sync_own_used(amap, args.get("own_used"))  # 自己的 Key：页面传来今天已用的次数
         if method == "init":  # 打开行程时设定怎么请求高德：试玩、自己的 Key（浏览器直连）、公共额度（经 Worker 代理）
+            origin = str(args.get("origin") or "")  # 打开编辑页的站点地址：方案页和报告里的站内链接跟着它；不合格就用官方站
+            carpool.SITE_ORIGIN = origin if re.fullmatch(r"https?://[A-Za-z0-9.-]+(:\d{1,5})?", origin) else carpool.OFFICIAL_ORIGIN
             amap = TryAmap() if args.get("try") else DirectAmap(args["own_key"]) if args.get("own_key") else BrowserAmap(args["base"])
             _last = None
             result = {"ok": True}

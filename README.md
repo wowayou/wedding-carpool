@@ -183,6 +183,7 @@ npm run deploy                             # 构建 dist/ 并部署
 - `wrangler.jsonc` 的 `assets.run_worker_first` 里的页面路径（`/`、`/demo`、`/try`、`/guide`、`/for/*` 等）让 Worker 先处理再转给静态文件，用来统计页面访问；`not_found_handling: "404-page"` 让不存在的地址返回 `404.html`。这两处和 `web/worker.js` 配套，不要删。
 - 站点地址和搜索引擎收录（构建时读环境变量，在 `npm run build` / `npm run deploy` 前设好）：
   - `SITE_ORIGIN`：站点的完整地址，如 `https://carpool.example.com`（不带路径）。用在页面的 canonical、Open Graph、结构化数据、`sitemap.xml`、`robots.txt` 和 `llms*.txt` 里。不设就是官方站 `https://carpool.eigentime.org`。
+    方案页和报告里的站内链接（「怎么算的」「费用与隐私」等）不看这个变量，跟着打开编辑页的站点地址（3.16.1）。
   - `SITE_INDEXABLE`：设成 `1` 才允许搜索引擎收录。**换了域名又没设它的话，默认不收录**：所有页面加 `<meta name="robots" content="noindex">`，`robots.txt` 只有 `Disallow: /`，不生成 `sitemap.xml`、`llms.txt`、`llms-full.txt`。这样自部署的副本不会和官方站抢搜索结果；想让自己的站被收录再设 `SITE_INDEXABLE=1`。
   - 例：`SITE_ORIGIN=https://carpool.example.com SITE_INDEXABLE=1 npm run deploy`。
   - 自部署的站点请用你自己的名字、域名和标识，不要冒充官方服务：「拼车出行规划」、Eigentime 的名称和标识不授权给分叉使用，见 [`LICENSING.md`](LICENSING.md) 第 5 节。别忘了改 `wrangler.jsonc` 里 `routes` 的域名。

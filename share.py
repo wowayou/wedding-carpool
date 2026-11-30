@@ -386,6 +386,7 @@ def render_share(state: dict, index: int, back_index: int = 0, generated: dt.dat
     stamp = (generated or dt.datetime.now(BEIJING)).strftime("%m-%d %H:%M") + "（北京时间）"
     expire_note = f"<br>这一页会在 {expires.isoformat()} 前后自动删除" if expires else ""
     return _fill(TEMPLATE, dict(
+        site=escape(carpool.SITE_ORIGIN),
         title=escape(f"{venue.name} 出行方案"),
         eyebrow=escape(eyebrow),
         heading=escape(heading),
@@ -498,7 +499,7 @@ TEMPLATE = """<!doctype html>
   @@back@@
   <h2>注意</h2>
   <ul class="tips">@@tips@@</ul>
-  <footer>生成于 @@stamp@@ · 链接会打开高德地图@@expire_note@@<br>用 <a href="https://carpool.eigentime.org/" target="_blank" rel="noopener">拼车出行规划</a> 生成，免费，也可以用它安排你们的出行 · <a href="https://carpool.eigentime.org/privacy" target="_blank" rel="noopener">费用与隐私</a><br>按公开的计算规则（第 @@rules_version@@ 版）排序：先让尽量多的人搭上车，再让总用时最少 · <a href="https://carpool.eigentime.org/guide/method" target="_blank" rel="noopener">怎么算的</a></footer>
+  <footer>生成于 @@stamp@@ · 链接会打开高德地图@@expire_note@@<br>用 <a href="@@site@@/" target="_blank" rel="noopener">拼车出行规划</a> 生成，免费，也可以用它安排你们的出行 · <a href="@@site@@/privacy" target="_blank" rel="noopener">费用与隐私</a><br>按公开的计算规则（第 @@rules_version@@ 版）排序：先让尽量多的人搭上车，再让总用时最少 · <a href="@@site@@/guide/method" target="_blank" rel="noopener">怎么算的</a></footer>
 </div>
 <script id="data" type="application/json">@@data@@</script>
 <script>

@@ -172,10 +172,10 @@ export function onlineBackend() {
   // 自己的 Key 模式：Key 在这台设备的 localStorage 里，由计算线程直接请求高德；服务端不知道 Key
   const ownMode = () => trip.mode === 'own';
   const py = createPy(() => {
-    if (!ownMode()) return { base: base() };
+    if (!ownMode()) return { base: base(), origin: location.origin };
     const key = ownKey();
     if (!key) throw Object.assign(new Error('这个行程用自己的高德 Key，这台设备上还没填'), { needKey: true });
-    return { base: base(), own_key: key };
+    return { base: base(), own_key: key, origin: location.origin };
   }, {
     extra: () => (ownMode() ? { own_used: ownUsage(state.tripId) } : {}), // 每次调用带上今天已发的次数，线程用它判断每日上限
     onUsed: (used) => noteOwnUsage(state.tripId, used),
@@ -220,7 +220,7 @@ export async function loadTryTrip() {
 }
 
 export function tryBackend() {
-  const py = createPy(() => ({ try: true })); // 计算环境用不联网的 TryAmap
+  const py = createPy(() => ({ try: true, origin: location.origin })); // 计算环境用不联网的 TryAmap
   const notInTry = async () => { throw new Error('试玩里没有这个功能'); };
   return {
     ...unsupported(),

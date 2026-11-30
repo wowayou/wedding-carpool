@@ -1756,6 +1756,36 @@ class RankBasisTest(unittest.TestCase):
         self.assertIn(f"按公开的计算规则（第 {carpool.RULES_VERSION} 版）排序", html)
         self.assertIn('href="https://carpool.eigentime.org/guide/method" target="_blank" rel="noopener">怎么算的</a>', html)
 
+    def test_site_links_follow_site_origin(self):
+        """方案页和报告里的站内链接跟着站点地址（网页版是打开编辑页的站点），不写死官方站。"""
+        new = "https://carpool.example.com"
+        with mock.patch.object(base, "SITE_ORIGIN", new):
+            self.assertEqual(carpool.SITE_ORIGIN, new)  # 门面读到的是同一个
+            report, _ = self.report(self.cfg())
+            html = share.render_share(service.compute(self.cfg(), FakeAmap()), 0)
+        self.assertIn(f"{new}/guide/method", report)
+        self.assertNotIn("carpool.eigentime.org", report)
+        for link in (f'href="{new}/"', f'href="{new}/privacy"', f'href="{new}/guide/method"'):
+            self.assertIn(link, html)
+        self.assertNotIn("carpool.eigentime.org", html)
+        self.assertEqual(base.SITE_ORIGIN, base.OFFICIAL_ORIGIN)  # 退出后还原
+
+    def test_handle_init_takes_only_plain_http_origins(self):
+        saved = browser.amap, browser._last, base.SITE_ORIGIN
+        try:
+            for origin in ("https://carpool.example.com", "http://localhost:8787", "https://1.2.3.4:443"):
+                browser.handle("init", json.dumps({"try": True, "origin": origin}))
+                self.assertEqual(carpool.SITE_ORIGIN, origin)
+            for bad in ("javascript:alert(1)", "https://a.com/x", "https://a.com/?q=1", "https://a.com:99999x", "", None):
+                browser.handle("init", json.dumps({"try": True, "origin": "https://carpool.example.com"}))
+                browser.handle("init", json.dumps({"try": True, "origin": bad}))
+                self.assertEqual(carpool.SITE_ORIGIN, carpool.OFFICIAL_ORIGIN, bad)
+            browser.handle("init", json.dumps({"try": True, "origin": "https://carpool.example.com"}))
+            browser.handle("init", json.dumps({"try": True}))  # 没带 origin
+            self.assertEqual(carpool.SITE_ORIGIN, carpool.OFFICIAL_ORIGIN)
+        finally:
+            browser.amap, browser._last, base.SITE_ORIGIN = saved
+
     def test_demo_page_footer_matches_share_template(self):
         html = (Path(__file__).parent / "web" / "demo.html").read_text(encoding="utf-8")
         self.assertIn(f"按公开的计算规则（第 {carpool.RULES_VERSION} 版）排序", html)

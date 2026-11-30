@@ -15,6 +15,9 @@ INF = math.inf
 
 # 计算规则的版本：只有排序规则或成本口径变了才加一；改界面、改文字不加。说明见 /guide/method
 RULES_VERSION = 4
+# 方案页、报告里的站内链接用 SITE_ORIGIN：网页版由 browser.py 按打开编辑页的站点地址设，本地版和命令行是官方站
+OFFICIAL_ORIGIN = "https://carpool.eigentime.org"
+SITE_ORIGIN = OFFICIAL_ORIGIN
 # 配置项只在 config-fields.json 里定义一处（路径、类型、默认值、范围、单位、中文名……）。
 # 网页版把这个文件和 .py 一起加载（见 web/pyworker.js）；编辑页、规则页的测试读的也是它
 FIELDS_FILE = Path(__file__).with_name("config-fields.json")

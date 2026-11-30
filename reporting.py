@@ -7,6 +7,7 @@ import datetime as dt
 import re
 import urllib.parse
 
+import base
 from base import INF, RULES_VERSION
 from geo import Place
 from model import (LINE_DETOUR_FACTOR, LINE_SPEED_KMH, OUT, SRC_EST, SRC_OWN, SRC_OUT, Leg, Trip, clock, filled_stations,
@@ -400,7 +401,7 @@ def render(trip: Trip, pts: dict[str, Place], T, plans: list[Plan], tls: Timelin
     L += [f"- 每个人的用时是约数，只用来看各人的负担，不参与排序。{'，'.join(spans)}；坐火车的人含车次用时和去车站、候车的时间（和排序里「乘客到上车点」的口径一样）。"
           "「比自己单独走」：车主和直达比；不开车的人和自己从最快的站单独打车比，多出来的通常是等人或为了搭车、拼车去了慢一点的站。"]
     L += [f"- {tip}" for tip in ticket_tips(trip)]
-    L += [f"- 方案按计算规则第 {RULES_VERSION} 版排序，规则和默认值见 https://carpool.eigentime.org/guide/method"]
+    L += [f"- 方案按计算规则第 {RULES_VERSION} 版排序，规则和默认值见 {base.SITE_ORIGIN}/guide/method"]
     if trip.outbound:
         L += ["- 高铁站一般要到停车场或网约车上车点接人，约定时说到具体停车场和区域。"]
     return "\n".join(L) + "\n"
